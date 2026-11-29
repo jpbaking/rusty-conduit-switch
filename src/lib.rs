@@ -15,10 +15,10 @@
 //! commented TOML config ([`import`]).
 
 pub mod config;
-pub mod fdlimit;
 pub mod import;
-pub mod preflight;
 pub mod reload;
+
+pub use rusty_conduit_engine::cli_support::{fdlimit, preflight, shutdown_signal};
 
 // Extracted proxy engine (E1b): the routing/profile model and compiled snapshots
 // ([`routing`]), rule matching ([`router`]), upstream dialers ([`upstream`]), the
@@ -45,26 +45,27 @@ use server::{EngineHandlers, ProtocolHandlers, RoutingState, Server, SharedRouti
 /// Exit code used for `FATAL` startup errors and failed subcommands.
 pub const EXIT_FATAL: u8 = 1;
 
-/// Merge and validate configuration from parsed CLI/env input.
+/// Merge and validate configuration from parsed CLI/env input, returning it with its
+/// compiled [`Router`].
 ///
 /// On failure returns the error together with the best-known log level (the merged level if
 /// merging succeeded, otherwise the CLI/env level, otherwise the default `INFO`), so the
 /// `FATAL` message can still honour `--log-level QUIET`.
-pub fn load_config(cli: CliInput) -> Result<Config, (ConfigError, LogLevel)> {
+pub fn load_config(cli: CliInput) -> Result<(Config, Router), (ConfigError, LogLevel)> {
     let fallback_level = cli.args.log_level.unwrap_or(LogLevel::Info);
     let cfg = Config::from_cli(cli).map_err(|e| (e, fallback_level))?;
-    cfg.validate().map_err(|e| (e, cfg.log_level))?;
-    Ok(cfg)
+    let router = cfg.compile().map_err(|e| (e, cfg.log_level))?;
+    Ok((cfg, router))
 }
 
 /// Emit the startup banner, configuration summary, `INFO` notices, and MITM upstream-TLS warnings.
-pub fn log_startup(cfg: &Config, logger: &Logger) {
+pub fn log_startup(cfg: &Config, router: &Router, logger: &Logger) {
     logger.info(format!(
         "rusty-conduit-switch v{} starting",
         config::app_version()
     ));
     logger.info(format!("config: {}", cfg.summary()));
-    for notice in all_notices(cfg) {
+    for notice in all_notices(cfg, router) {
         logger.info(notice);
     }
     for warning in cfg.mitm_tls_warnings() {
@@ -72,20 +73,19 @@ pub fn log_startup(cfg: &Config, logger: &Logger) {
     }
 }
 
-/// Configuration notices followed by routing notices (URL rules on opaque tunnels).
-pub fn all_notices(cfg: &Config) -> Vec<String> {
+/// Configuration notices followed by `router`'s notices (URL rules on opaque tunnels).
+pub fn all_notices(cfg: &Config, router: &Router) -> Vec<String> {
     let mut out = cfg.notices();
-    if let Ok(router) = Router::from_input(&cfg.routing_input()) {
-        out.extend_from_slice(router.notices());
-    }
+    out.extend_from_slice(router.notices());
     out
 }
 
-/// Run the proxy server with an already-validated configuration. `cli` is the CLI/env
+/// Run the proxy server with an already-validated configuration and the [`Router`]
+/// compiled from it (see [`load_config`]). `cli` is the CLI/env
 /// input `cfg` was merged from; it is re-applied over the file on every hot-reload. Returns
 /// the process exit code. Must be called inside a Tokio runtime.
-pub async fn run(cfg: Config, cli: CliInput, logger: Logger) -> ExitCode {
-    log_startup(&cfg, &logger);
+pub async fn run(cfg: Config, router: Router, cli: CliInput, logger: Logger) -> ExitCode {
+    log_startup(&cfg, &router, &logger);
     fdlimit::apply(&logger, cfg.max_connections, "--max-connections");
 
     let access = match AccessLogger::start(
@@ -108,7 +108,8 @@ pub async fn run(cfg: Config, cli: CliInput, logger: Logger) -> ExitCode {
     };
 
     let dialer_opts = upstream::DialerOptions::default();
-    let routing = match RoutingState::from_input(&cfg.routing_input(), dialer_opts.clone()) {
+    let routing = match RoutingState::from_router(router, &cfg.routing_input(), dialer_opts.clone())
+    {
         Ok(r) => r.shared(),
         Err(e) => {
             logger.fatal(format!("config invalid: {e}"));
@@ -271,45 +272,11 @@ pub fn start_reload_triggers(
     tasks
 }
 
-/// Resolve when the process receives `Ctrl+C` (all platforms) or `SIGTERM` (Unix).
-///
-/// If a signal handler cannot be installed the error is logged and that source is ignored.
-pub async fn shutdown_signal(logger: &Logger) {
-    let ctrl_c = async {
-        match tokio::signal::ctrl_c().await {
-            Ok(()) => logger.info("received Ctrl+C"),
-            Err(e) => {
-                logger.error(format!("failed to listen for Ctrl+C: {e}"));
-                std::future::pending::<()>().await;
-            }
-        }
-    };
-
-    #[cfg(unix)]
-    let terminate = async {
-        use tokio::signal::unix::{signal, SignalKind};
-        match signal(SignalKind::terminate()) {
-            Ok(mut sig) => {
-                sig.recv().await;
-                logger.info("received SIGTERM");
-            }
-            Err(e) => {
-                logger.error(format!("failed to listen for SIGTERM: {e}"));
-                std::future::pending::<()>().await;
-            }
-        }
-    };
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-
-    tokio::select! {
-        () = ctrl_c => {}
-        () = terminate => {}
-    }
-}
-
 /// Load and validate configuration for a subcommand that requires `--config`.
-fn load_subcommand_config(name: &'static str, cli: CliInput) -> Result<Config, ConfigError> {
+fn load_subcommand_config(
+    name: &'static str,
+    cli: CliInput,
+) -> Result<(Config, Router), ConfigError> {
     if cli.args.config.is_none() {
         return Err(ConfigError::MissingConfig(name));
     }
@@ -320,15 +287,19 @@ fn load_subcommand_config(name: &'static str, cli: CliInput) -> Result<Config, C
 /// The offline checks startup would fail on (see [`preflight`]), in startup order: the
 /// access logs, the routing state (which resolves every upstream password), the MITM CA, and
 /// the `--error-page` template.
-pub fn preflight_checks(cfg: &Config) -> Result<(), String> {
+pub fn preflight_checks(cfg: &Config, router: Router) -> Result<(), String> {
     if let Some(path) = &cfg.http_access_log {
         preflight::check_log_path("--http-access-log", path)?;
     }
     if let Some(path) = &cfg.socks_log {
         preflight::check_log_path("--socks-log", path)?;
     }
-    RoutingState::from_input(&cfg.routing_input(), upstream::DialerOptions::default())
-        .map_err(|e| e.to_string())?;
+    RoutingState::from_router(
+        router,
+        &cfg.routing_input(),
+        upstream::DialerOptions::default(),
+    )
+    .map_err(|e| e.to_string())?;
     preflight::check_mitm(&cfg.mitm_options())?;
     cfg.error_page_template().map(|_| ())
 }
@@ -341,9 +312,10 @@ pub fn cmd_validate(cli: CliInput, out: &mut dyn Write, err: &mut dyn Write) -> 
         })
     );
     match load_subcommand_config("validate", cli) {
-        Ok(cfg) => {
+        Ok((cfg, router)) => {
+            let notices = all_notices(&cfg, &router);
             if !settings_only {
-                if let Err(e) = preflight_checks(&cfg) {
+                if let Err(e) = preflight_checks(&cfg, router) {
                     let _ = writeln!(err, "config invalid: {e}");
                     return EXIT_FATAL;
                 }
@@ -359,7 +331,7 @@ pub fn cmd_validate(cli: CliInput, out: &mut dyn Write, err: &mut dyn Write) -> 
                 cfg.profiles_with_builtins().len(),
                 cfg.routing.rule_count()
             );
-            for notice in all_notices(&cfg) {
+            for notice in notices {
                 let _ = writeln!(out, "{notice}");
             }
             for warning in cfg.mitm_tls_warnings() {
@@ -395,15 +367,8 @@ pub fn cmd_test_route(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> u8 {
-    let cfg = match load_subcommand_config("test-route", cli) {
-        Ok(cfg) => cfg,
-        Err(e) => {
-            let _ = writeln!(err, "config invalid: {e}");
-            return EXIT_FATAL;
-        }
-    };
-    let router = match Router::from_input(&cfg.routing_input()) {
-        Ok(r) => r,
+    let (cfg, router) = match load_subcommand_config("test-route", cli) {
+        Ok(loaded) => loaded,
         Err(e) => {
             let _ = writeln!(err, "config invalid: {e}");
             return EXIT_FATAL;
@@ -540,8 +505,8 @@ pub fn main_entry() -> ExitCode {
         None => {}
     }
 
-    let cfg = match load_config(cli.clone()) {
-        Ok(cfg) => cfg,
+    let (cfg, router) = match load_config(cli.clone()) {
+        Ok(loaded) => loaded,
         Err((e, level)) => {
             let logger = Logger::stderr(level);
             logger.fatal(e);
@@ -560,7 +525,7 @@ pub fn main_entry() -> ExitCode {
             return ExitCode::from(EXIT_FATAL);
         }
     };
-    runtime.block_on(run(cfg, cli, logger))
+    runtime.block_on(run(cfg, router, cli, logger))
 }
 
 #[cfg(test)]
@@ -723,12 +688,16 @@ mod tests {
         };
         cfg.validate()
             .expect("settings alone stay valid (--settings-only)");
-        let err = preflight_checks(&cfg).unwrap_err();
+        let err = preflight_checks(&cfg, cfg.compile().unwrap()).unwrap_err();
         assert!(
             err.starts_with(&format!("cannot read --error-page {}", missing.display())),
             "{err}"
         );
-        assert_eq!(preflight_checks(&Config::default()), Ok(()));
+        let default = Config::default();
+        assert_eq!(
+            preflight_checks(&default, default.compile().unwrap()),
+            Ok(())
+        );
     }
 
     #[test]
@@ -766,7 +735,8 @@ mod tests {
             error_page: Some(missing_error_page()),
             ..Config::default()
         };
-        let code = run(cfg, CliInput::default(), quiet_logger()).await;
+        let router = cfg.compile().unwrap();
+        let code = run(cfg, router, CliInput::default(), quiet_logger()).await;
         assert_eq!(code, ExitCode::from(EXIT_FATAL));
     }
 

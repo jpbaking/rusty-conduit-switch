@@ -1428,7 +1428,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 [[package]]
 name = "rusty-conduit-engine"
 version = "0.6.0"
-source = "git+https://github.com/jpbaking/rusty-conduit-engine?tag=v0.6.0#274dbdd4590f2a65f9df0fa182acc86df98782cf"
+source = "git+https://github.com/jpbaking/rusty-conduit-engine?rev=c2f1f8bee08b3ee70ff144d10c3119d59c7b418b#c2f1f8bee08b3ee70ff144d10c3119d59c7b418b"
 dependencies = [
  "arc-swap",
  "base64 0.22.1",
@@ -1440,9 +1440,11 @@ dependencies = [
  "humantime",
  "hyper",
  "hyper-util",
+ "libc",
  "p12-keystore",
  "rcgen",
  "regex",
+ "rlimit",
  "rustls",
  "rustls-platform-verifier",
  "serde",
@@ -1471,12 +1473,9 @@ dependencies = [
  "notify",
  "p12-keystore",
  "rcgen",
- "regex",
- "rlimit",
  "rustls",
  "rusty-conduit-engine",
  "serde",
- "serde_json",
  "thiserror 2.0.21",
  "time",
  "tokio",
@@ -1984,7 +1983,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.48.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

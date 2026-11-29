@@ -255,9 +255,11 @@ impl Reloader {
             Ok((cfg, runtime, ignored)) => {
                 let previous = self.shared.load();
                 let generation = previous.config_generation + 1;
-                // Keep the live traffic counters across the swap (the engine starts every
-                // compiled snapshot with fresh ones).
-                let counters = previous.counters.clone();
+                // Carry the live traffic counters across the swap, dropping those of rules and
+                // profiles this configuration no longer has.
+                let runtime = runtime
+                    .with_generation(generation)
+                    .with_counters_from(&previous);
                 drop(previous);
                 let summary = ReloadSummary {
                     generation,
@@ -265,9 +267,7 @@ impl Reloader {
                     rules: cfg.routing.rule_count(),
                     ignored,
                 };
-                self.shared.store(Arc::new(
-                    runtime.with_generation(generation).with_counters(counters),
-                ));
+                self.shared.store(Arc::new(runtime));
                 *active = cfg;
                 if !summary.ignored.is_empty() {
                     self.logger.info(format!(
@@ -302,8 +302,8 @@ impl Reloader {
         let ignored = non_reloadable_changes(active, &merged);
         let cfg = pin_non_reloadable(active, merged);
         let input = cfg.routing_input();
-        cfg.validate_with(&input)?;
-        let runtime = RoutingState::from_input(&input, self.opts.clone())?;
+        let router = cfg.compile_with(&input)?;
+        let runtime = RoutingState::from_router(router, &input, self.opts.clone())?;
         Ok((cfg, runtime, ignored))
     }
 
@@ -546,6 +546,28 @@ mod tests {
             .profile("corp")
             .expect("counted before reload");
         assert_eq!((corp.hits, corp.bytes_in, corp.bytes_out), (1, 10, 20));
+    }
+
+    #[test]
+    fn reload_drops_counters_of_removed_rules_and_profiles() {
+        let text =
+            format!("{BASE}[profiles.lab]\ntype = \"http\"\nhost = \"10.0.0.3\"\nport = 3128\n");
+        let (r, path, _cap) = reloader("prune", &text, &[]);
+        let counters = r.shared().load().counters.clone();
+        counters.track("[routing] rule #1", "corp").finish(1, 2);
+        counters.track("[routing] rule #1", "lab").finish(3, 4);
+        std::fs::write(&path, BASE.replace("a.example", "b.example")).unwrap();
+        r.reload_once(ReloadTrigger::Manual).unwrap();
+        let after = r.shared().load();
+        assert!(
+            after.counters.profile("corp").is_some(),
+            "corp still exists"
+        );
+        assert!(after.counters.profile("lab").is_none(), "lab was removed");
+        assert!(
+            after.counters.rule("[routing] rule #1").is_none(),
+            "the unnamed rule at position 1 changed"
+        );
     }
 
     #[test]

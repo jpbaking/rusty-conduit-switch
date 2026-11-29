@@ -15,16 +15,11 @@ path = "src/main.rs"
 
 [dependencies]
 # Extracted proxy engine (modules moved out in E1b; re-exported from crate root)
-rusty-conduit-engine = { git = "https://github.com/jpbaking/rusty-conduit-engine", tag = "v0.6.0" }
+rusty-conduit-engine = { git = "https://github.com/jpbaking/rusty-conduit-engine", rev = "c2f1f8bee08b3ee70ff144d10c3119d59c7b418b", default-features = false, features = ["cli-support", "import"] }
 
 # Async runtime & utilities
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync", "signal", "fs", "io-std"] }
 tokio-util = { version = "0.7", features = ["rt"] }
-
-# AirSwitch / SwitchyOmega import: `regex` validates imported regex conditions, `base64`
-# decodes base64-encoded `.bak` backups.
-regex = "1"
-base64 = "0.22"
 
 # Hot-Reload Watcher
 # Cross-platform file watching (`kqueue`, `inotify`, `ReadDirectoryChangesW`).
@@ -34,17 +29,17 @@ notify = "6"
 clap = { version = "4", features = ["derive", "env"] }
 serde = { version = "1", features = ["derive"] }
 toml = "1"
-serde_json = "1"
 humantime = "2"
 
 # Errors
 thiserror = "2"
 
 [target.'cfg(unix)'.dependencies]
-rlimit = "0.12"
 libc = "0.2"
 
 [dev-dependencies]
+# Base64-encoded `.bak` backups and `Proxy-Authorization` headers in the integration tests.
+base64 = "0.22"
 # Integration-test fixtures (origin servers, MITM/TLS clients, CA generation). The engine
 # owns the runtime HTTP/TLS stack; these stay pure-Rust (`ring` provider, no OpenSSL / aws-lc).
 bytes = "1"

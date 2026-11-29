@@ -513,7 +513,7 @@ rusty-conduit-switch validate --config config.toml
   `# SKIPPED: <reason>`, and reported as a warning. This covers regexes with PCRE lookarounds
   (`(?=`, `(?!`, `(?<=`, `(?<!`), which the Rust regex engine does not support, rules that
   point at PAC or unknown profiles, and nested conditions that would need the same field
-  twice.
+  twice with different values (a `host_wildcard` pattern covered by the other side's merges into the narrower one).
 - Passwords are copied in plaintext from the backup, with a warning. Consider moving them to
   `password_env` or `password_file`.
 - Server settings (ports, bind address, MITM, logging) are not part of a backup; the imported

@@ -31,6 +31,10 @@ use crate::filter::{FilterRule, HostFilter};
 use crate::http::ErrorPageTemplate;
 use crate::logging::{LogFormat, LogLevel};
 use crate::net::KeepaliveSettings;
+use crate::router::Router;
+use rusty_conduit_engine::cli_support::file::{
+    merge_logging, merge_mitm, FileValueError, LoggingCliValues, MitmCliValues,
+};
 use rusty_conduit_engine::mitm::{MitmOptions, UpstreamTlsVerification};
 use rusty_conduit_engine::server::ServerOptions;
 
@@ -208,10 +212,7 @@ pub enum Command {
 /// suffix included) when built with `CONDUIT_RELEASE_VERSION` set, else
 /// `<CARGO_PKG_VERSION>-dev` for local and non-release builds.
 pub fn app_version() -> &'static str {
-    match option_env!("CONDUIT_RELEASE_VERSION") {
-        Some(version) if !version.is_empty() => version,
-        _ => concat!(env!("CARGO_PKG_VERSION"), "-dev"),
-    }
+    rusty_conduit_engine::app_version!()
 }
 
 /// Raw command-line / environment input (`clap` derive with `env` fallbacks).
@@ -588,38 +589,8 @@ pub struct FileFilterConfig {
     pub block: Option<Vec<String>>,
 }
 
-/// `[mitm]` table.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FileMitmConfig {
-    pub ca_cert: Option<PathBuf>,
-    pub ca_key: Option<PathBuf>,
-    pub ca_p12: Option<PathBuf>,
-    pub ca_passphrase: Option<String>,
-    pub ca_passphrase_file: Option<PathBuf>,
-    /// Human-readable duration such as `30m`, `1h`, or `3600s`.
-    pub cert_ttl: Option<String>,
-    pub cert_cache_max_entries: Option<usize>,
-    pub cert_cache_max: Option<usize>,
-    /// Destinations (IP, CIDR, FQDN, or `*.domain`) whose upstream TLS certificates are not verified.
-    #[serde(default)]
-    pub insecure_hosts: Vec<String>,
-    /// Destinations (IP, CIDR, FQDN, or `*.domain`) tunneled opaquely instead of intercepted.
-    #[serde(default)]
-    pub bypass_hosts: Vec<String>,
-    /// Blind trust: skip upstream TLS certificate verification for every MITM target (unsafe).
-    pub insecure: Option<bool>,
-}
-
-/// `[logging]` table.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FileLoggingConfig {
-    pub level: Option<String>,
-    pub format: Option<String>,
-    pub http_access_log: Option<PathBuf>,
-    pub socks_log: Option<PathBuf>,
-}
+/// `[mitm]` and `[logging]` tables, shared with the other CLIs.
+pub use rusty_conduit_engine::cli_support::file::{FileLoggingConfig, FileMitmConfig};
 
 /// Top-level TOML configuration file layout.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -829,7 +800,28 @@ impl Config {
         let d = Config::default();
         let a = cli.args;
 
-        let file_ttl = file_duration("mitm.cert_ttl", file.mitm.cert_ttl.as_deref())?;
+        // File errors are reported in the former order: `mitm.cert_ttl`, the keepalive keys,
+        // `connect_timeout`, `watch_debounce`, then `logging.level` / `logging.format`.
+        let file_value = |e: FileValueError| ConfigError::InvalidFileValue {
+            key: e.key,
+            message: e.message,
+        };
+        let mitm = merge_mitm(
+            MitmCliValues {
+                ca_cert: a.mitm_ca_cert,
+                ca_key: a.mitm_ca_key,
+                ca_p12: a.mitm_ca_p12,
+                ca_passphrase: a.mitm_ca_passphrase,
+                ca_passphrase_file: a.mitm_ca_passphrase_file,
+                cert_ttl: a.mitm_cert_ttl,
+                cert_cache_max_entries: a.mitm_cert_cache_max_entries,
+                insecure_hosts: a.mitm_insecure_host,
+                bypass_hosts: a.mitm_bypass_host,
+                insecure: a.mitm_insecure,
+            },
+            Some(file.mitm),
+        )
+        .map_err(file_value)?;
         let (file_idle, table_interval, table_retries, used_keepalive_table) =
             match file.tcp_keepalive {
                 Some(FileKeepaliveField::Idle(s)) => {
@@ -850,9 +842,16 @@ impl Config {
         let file_retries = file.tcp_keepalive_retries.or(table_retries);
         let file_connect = file_duration("connect_timeout", file.connect_timeout.as_deref())?;
         let file_debounce = file_duration("watch_debounce", file.watch_debounce.as_deref())?;
-        let file_level = file_parsed::<LogLevel>("logging.level", file.logging.level.as_deref())?;
-        let file_format =
-            file_parsed::<LogFormat>("logging.format", file.logging.format.as_deref())?;
+        let logging = merge_logging(
+            LoggingCliValues {
+                level: a.log_level,
+                format: a.log_format,
+                http_access_log: a.http_access_log,
+                socks_log: a.socks_log,
+            },
+            Some(file.logging),
+        )
+        .map_err(file_value)?;
 
         let socks_block_web = if cli.socks_block_web_explicit {
             cli.socks_block_web_value
@@ -883,17 +882,6 @@ impl Config {
         } else {
             a.block
         };
-        let mitm_insecure_hosts = if a.mitm_insecure_host.is_empty() {
-            file.mitm.insecure_hosts
-        } else {
-            a.mitm_insecure_host
-        };
-        let mitm_bypass_hosts = if a.mitm_bypass_host.is_empty() {
-            file.mitm.bypass_hosts
-        } else {
-            a.mitm_bypass_host
-        };
-        let mitm_insecure = a.mitm_insecure || file.mitm.insecure.unwrap_or(false);
         let mut deprecations = cli.deprecated;
         if used_keepalive_table {
             deprecations.push(
@@ -907,12 +895,7 @@ impl Config {
                     .to_string(),
             );
         }
-        if file.mitm.cert_cache_max.is_some() {
-            deprecations.push(
-                "NOTICE: TOML mitm.cert_cache_max is deprecated; use mitm.cert_cache_max_entries"
-                    .to_string(),
-            );
-        }
+        deprecations.extend(mitm.notices);
 
         Ok(Config {
             config_path: a.config,
@@ -946,26 +929,22 @@ impl Config {
                 .unwrap_or(d.tcp_keepalive_retries),
             allow,
             block,
-            mitm_ca_cert: a.mitm_ca_cert.or(file.mitm.ca_cert),
-            mitm_ca_key: a.mitm_ca_key.or(file.mitm.ca_key),
-            mitm_ca_p12: a.mitm_ca_p12.or(file.mitm.ca_p12),
-            mitm_ca_passphrase: a.mitm_ca_passphrase.or(file.mitm.ca_passphrase),
-            mitm_ca_passphrase_file: a.mitm_ca_passphrase_file.or(file.mitm.ca_passphrase_file),
-            mitm_cert_ttl: a.mitm_cert_ttl.or(file_ttl).unwrap_or(d.mitm_cert_ttl),
-            mitm_cert_cache_max: a
-                .mitm_cert_cache_max_entries
-                .or(file.mitm.cert_cache_max_entries)
-                .or(file.mitm.cert_cache_max)
-                .unwrap_or(d.mitm_cert_cache_max),
-            mitm_insecure_hosts,
-            mitm_bypass_hosts,
-            mitm_insecure,
+            mitm_ca_cert: mitm.ca_cert,
+            mitm_ca_key: mitm.ca_key,
+            mitm_ca_p12: mitm.ca_p12,
+            mitm_ca_passphrase: mitm.ca_passphrase,
+            mitm_ca_passphrase_file: mitm.ca_passphrase_file,
+            mitm_cert_ttl: mitm.cert_ttl,
+            mitm_cert_cache_max: mitm.cert_cache_max_entries,
+            mitm_insecure_hosts: mitm.insecure_hosts,
+            mitm_bypass_hosts: mitm.bypass_hosts,
+            mitm_insecure: mitm.insecure,
             socks_block_web,
             error_page: a.error_page.or(file.error_page),
-            log_level: a.log_level.or(file_level).unwrap_or(d.log_level),
-            log_format: a.log_format.or(file_format).unwrap_or(d.log_format),
-            http_access_log: a.http_access_log.or(file.logging.http_access_log),
-            socks_log: a.socks_log.or(file.logging.socks_log),
+            log_level: logging.level,
+            log_format: logging.format,
+            http_access_log: logging.http_access_log,
+            socks_log: logging.socks_log,
             profiles: file.profiles,
             routing: file.routing,
             passphrase_from_cli: cli.passphrase_from_cli,
@@ -975,12 +954,18 @@ impl Config {
 
     /// Apply the `FATAL` startup validation rules (also used to reject a hot-reload).
     pub fn validate(&self) -> Result<(), ConfigError> {
-        self.validate_with(&self.routing_input())
+        self.compile().map(|_| ())
     }
 
-    /// [`Self::validate`] against an already-built [`Self::routing_input`], so callers that
-    /// also compile it (hot-reload) build it only once.
-    pub fn validate_with(&self, input: &RoutingInput) -> Result<(), ConfigError> {
+    /// [`Self::validate`] and return the compiled [`Router`], so startup and the subcommands
+    /// compile the routing rules once.
+    pub fn compile(&self) -> Result<Router, ConfigError> {
+        self.compile_with(&self.routing_input())
+    }
+
+    /// [`Self::compile`] against an already-built [`Self::routing_input`], so callers that
+    /// also build the routing state from it (hot-reload) build it only once.
+    pub fn compile_with(&self, input: &RoutingInput) -> Result<Router, ConfigError> {
         if self.http_port == 0 && self.socks_port == 0 {
             return Err(ConfigError::NoListeners);
         }
@@ -1007,7 +992,7 @@ impl Config {
         // against the active listeners, and every rule/bypass/composite profile) is validated by
         // the engine exactly as it is compiled, so delegate there and map its errors onto
         // `ConfigError` with identical messages.
-        input.validate().map_err(ConfigError::from)
+        input.compile().map_err(ConfigError::from)
     }
 
     /// Everything the engine needs to validate and compile the routing model, built from this
@@ -1369,17 +1354,6 @@ fn file_duration(key: &'static str, raw: Option<&str>) -> Result<Option<Duration
             key,
             message: format!("{s:?}: {e}"),
         })
-    })
-    .transpose()
-}
-
-fn file_parsed<T>(key: &'static str, raw: Option<&str>) -> Result<Option<T>, ConfigError>
-where
-    T: std::str::FromStr<Err = String>,
-{
-    raw.map(|s| {
-        s.parse::<T>()
-            .map_err(|message| ConfigError::InvalidFileValue { key, message })
     })
     .transpose()
 }
@@ -2690,5 +2664,17 @@ target = "direct"
         let err = CliInput::try_parse_from(["rusty-conduit-switch", "--version"]).unwrap_err();
         assert_eq!(err.kind(), clap::error::ErrorKind::DisplayVersion);
         assert_eq!(err.to_string().trim(), format!("rusty-conduit-switch {v}"));
+    }
+
+    #[test]
+    fn file_config_debug_hides_the_ca_passphrase() {
+        let file = FileConfig::from_toml_str(
+            "[mitm]\nca_passphrase = \"file-canary-secret\"\n",
+            Path::new("x.toml"),
+        )
+        .unwrap();
+        let rendered = format!("{file:?}");
+        assert!(!rendered.contains("file-canary-secret"), "{rendered}");
+        assert!(rendered.contains("<redacted>"), "{rendered}");
     }
 }
