@@ -216,7 +216,7 @@ When the owning doc lies inside a nested root, make the update there — but say
 ## Project Rules
 
 - Single Rust crate (`Cargo.toml`): library `rusty_conduit_switch` (`src/lib.rs`) plus binary `rusty-conduit-switch` (`src/main.rs`, a one-line call to `main_entry()`).
-- The proxy engine (routing model, router, upstream dialers, HTTP/SOCKS engines, MITM, listeners/mux, filter, logging) lives in the external crate `rusty-conduit-engine`, pinned in `Cargo.toml` (by `rev` until the engine's `v0.7.0` tag, with `default-features = false` and the `cli-support` and `import` features) and re-exported from `src/lib.rs`. Engine behavior changes belong in that repository, not here; this crate owns CLI/config, hot-reload, subcommands, and import.
+- The proxy engine (routing model, router, upstream dialers, HTTP/SOCKS engines, MITM, listeners/mux, filter, logging) lives in the external crate `rusty-conduit-engine`, pinned in `Cargo.toml` (tag `v0.7.0`, with `default-features = false` and the `cli-support` and `import` features) and re-exported from `src/lib.rs`. Engine behavior changes belong in that repository, not here; this crate owns CLI/config, hot-reload, subcommands, and import.
 - Config precedence is fixed: CLI flags > `RUSTY_CONDUIT_SWITCH_*` env vars > `--config` TOML > defaults.
 - HTTPS MITM stays opt-in and never auto-generates a CA.
 - User-facing docs live in `README.md` and `docs/` (`USER-GUIDE-BASIC.md`, `USER-GUIDE-ADVANCED.md`, `MITM-CA-GUIDE.md`, `PERFORMANCE-AND-SIZING.md`, `DOCKER-GUIDE.md`); update them when CLI flags, TOML schema, behavior, or the `Dockerfile` change. Release archives ship `README.md`, `LICENSE`, and the whole `docs/` folder.

@@ -1427,8 +1427,8 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rusty-conduit-engine"
-version = "0.6.0"
-source = "git+https://github.com/jpbaking/rusty-conduit-engine?rev=71d62a7bc14ef1bc7de8d58282e6f7c29efc7192#71d62a7bc14ef1bc7de8d58282e6f7c29efc7192"
+version = "0.7.0"
+source = "git+https://github.com/jpbaking/rusty-conduit-engine?tag=v0.7.0#e7a3ad18579631fc5da3b4235dfe52ee3fc0ef5c"
 dependencies = [
  "arc-swap",
  "base64 0.22.1",
@@ -1983,7 +1983,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.48.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
