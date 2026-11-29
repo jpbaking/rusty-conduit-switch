@@ -462,9 +462,11 @@ async fn http_connect_basic_auth() {
 async fn https_connect_with_custom_root_and_auth() {
     let echo = echo_server().await;
     let (proxy, seen_by, cert) = https_server(echo, Some(basic("u", "p"))).await;
-    let tls = TlsOptions {
-        insecure_skip_verify: false,
-        roots: vec![cert],
+    let tls = {
+        let mut tls_options = TlsOptions::default();
+        tls_options.insecure_skip_verify = false;
+        tls_options.roots = vec![cert];
+        tls_options
     };
     let d = HttpConnectDialer::https("localhost", proxy.port(), &tls)
         .unwrap()
@@ -497,26 +499,22 @@ async fn https_connect_verification() {
         .cert
         .der()
         .clone();
-    let wrong = HttpConnectDialer::https(
-        "localhost",
-        proxy.port(),
-        &TlsOptions {
-            insecure_skip_verify: false,
-            roots: vec![other_root],
-        },
-    )
+    let wrong = HttpConnectDialer::https("localhost", proxy.port(), &{
+        let mut tls_options = TlsOptions::default();
+        tls_options.insecure_skip_verify = false;
+        tls_options.roots = vec![other_root];
+        tls_options
+    })
     .unwrap();
     assert!(wrong.connect(REMOTE_ONLY, 443, T).await.is_err());
 
     // tls_insecure_skip_verify accepts it.
-    let insecure = HttpConnectDialer::https(
-        proxy.ip().to_string(),
-        proxy.port(),
-        &TlsOptions {
-            insecure_skip_verify: true,
-            roots: Vec::new(),
-        },
-    )
+    let insecure = HttpConnectDialer::https(proxy.ip().to_string(), proxy.port(), &{
+        let mut tls_options = TlsOptions::default();
+        tls_options.insecure_skip_verify = true;
+        tls_options.roots = Vec::new();
+        tls_options
+    })
     .unwrap();
     let mut s = insecure.connect(REMOTE_ONLY, 443, T).await.unwrap();
     assert_early_then_echo(&mut s).await;

@@ -30,8 +30,10 @@ pub fn run_import(
         Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
         Err(e) => return fail(err, format!("cannot read {}: {e}", bak_path.display())),
     };
-    let opts = ImportOptions {
-        profile: profile.map(str::to_string),
+    let opts = {
+        let mut import_options = ImportOptions::default();
+        import_options.profile = profile.map(str::to_string);
+        import_options
     };
     let imp = match convert(&text, &opts) {
         Ok(i) => i,

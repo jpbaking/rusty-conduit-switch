@@ -215,6 +215,8 @@ pub fn app_version() -> &'static str {
     rusty_conduit_engine::app_version!()
 }
 
+rusty_conduit_engine::shared_cli_flags!(env_prefix = "RUSTY_CONDUIT_SWITCH_");
+
 /// Raw command-line / environment input (`clap` derive with `env` fallbacks).
 #[derive(Debug, Clone, Default, Parser)]
 #[command(
@@ -228,14 +230,8 @@ pub struct CliArgs {
     #[command(subcommand)]
     pub command: Option<Command>,
 
-    /// Optional TOML configuration file path
-    #[arg(
-        long,
-        value_name = "PATH",
-        env = "RUSTY_CONDUIT_SWITCH_CONFIG",
-        global = true
-    )]
-    pub config: Option<PathBuf>,
+    #[command(flatten)]
+    pub config_flag: SharedConfigFlag,
 
     /// Watch --config for changes and hot-reload automatically
     #[arg(
@@ -255,17 +251,8 @@ pub struct CliArgs {
     )]
     pub watch_debounce: Option<Duration>,
 
-    /// IPv4 or IPv6 address to bind listeners to [default: 127.0.0.1]
-    #[arg(long, value_name = "IP", env = "RUSTY_CONDUIT_SWITCH_BIND")]
-    pub bind: Option<IpAddr>,
-
-    /// HTTP/HTTPS proxy port, 0 to disable [default: 3128]
-    #[arg(long, value_name = "PORT", env = "RUSTY_CONDUIT_SWITCH_HTTP_PORT")]
-    pub http_port: Option<u16>,
-
-    /// SOCKS4/4a/5 proxy port, 0 to disable [default: 1080]
-    #[arg(long, value_name = "PORT", env = "RUSTY_CONDUIT_SWITCH_SOCKS_PORT")]
-    pub socks_port: Option<u16>,
+    #[command(flatten)]
+    pub listen: SharedListenFlags,
 
     /// Upstream TCP + proxy handshake timeout per attempt [default: 10s]
     #[arg(
@@ -276,18 +263,8 @@ pub struct CliArgs {
     )]
     pub connect_timeout: Option<Duration>,
 
-    /// Maximum concurrent client connections; excess connections are closed immediately, 0 = unlimited [default: 4096]
-    #[arg(long, value_name = "N", env = "RUSTY_CONDUIT_SWITCH_MAX_CONNECTIONS")]
-    pub max_connections: Option<usize>,
-
-    /// Idle time before TCP keepalive probes start on client and upstream sockets, 0 = disabled [default: 60s]
-    #[arg(
-        long,
-        value_name = "DURATION",
-        env = "RUSTY_CONDUIT_SWITCH_TCP_KEEPALIVE",
-        value_parser = humantime::parse_duration
-    )]
-    pub tcp_keepalive: Option<Duration>,
+    #[command(flatten)]
+    pub connection: SharedConnectionFlags,
 
     /// Deprecated alias for --tcp-keepalive
     #[arg(
@@ -298,88 +275,8 @@ pub struct CliArgs {
     )]
     pub tcp_keepalive_idle: Option<Duration>,
 
-    /// Time between unanswered TCP keepalive probes [default: 10s]
-    #[arg(
-        long,
-        value_name = "DURATION",
-        env = "RUSTY_CONDUIT_SWITCH_TCP_KEEPALIVE_INTERVAL",
-        value_parser = humantime::parse_duration
-    )]
-    pub tcp_keepalive_interval: Option<Duration>,
-
-    /// Unanswered TCP keepalive probes before the connection is closed [default: 5]
-    #[arg(
-        long,
-        value_name = "N",
-        env = "RUSTY_CONDUIT_SWITCH_TCP_KEEPALIVE_RETRIES"
-    )]
-    pub tcp_keepalive_retries: Option<u32>,
-
-    /// Allowlist of destinations (IP, CIDR, FQDN, or *.domain); repeatable or comma-separated.
-    /// When combined with --block, serves as exceptions to the blocklist.
-    #[arg(
-        long,
-        value_name = "RULE",
-        value_delimiter = ',',
-        env = "RUSTY_CONDUIT_SWITCH_ALLOW"
-    )]
-    pub allow: Vec<FilterRule>,
-
-    /// Blocklist of destinations (IP, CIDR, FQDN, or *.domain); repeatable or comma-separated.
-    /// Combine with --allow to carve out exceptions.
-    #[arg(
-        long,
-        value_name = "RULE",
-        value_delimiter = ',',
-        env = "RUSTY_CONDUIT_SWITCH_BLOCK"
-    )]
-    pub block: Vec<FilterRule>,
-
-    /// Path to PEM-encoded CA certificate (enables MITM together with --mitm-ca-key)
-    #[arg(long, value_name = "PATH", env = "RUSTY_CONDUIT_SWITCH_MITM_CA_CERT")]
-    pub mitm_ca_cert: Option<PathBuf>,
-
-    /// Path to PEM-encoded CA private key
-    #[arg(long, value_name = "PATH", env = "RUSTY_CONDUIT_SWITCH_MITM_CA_KEY")]
-    pub mitm_ca_key: Option<PathBuf>,
-
-    /// Path to PKCS#12 (.p12/.pfx) CA bundle (enables MITM)
-    #[arg(long, value_name = "PATH", env = "RUSTY_CONDUIT_SWITCH_MITM_CA_P12")]
-    pub mitm_ca_p12: Option<PathBuf>,
-
-    /// Passphrase for the PKCS#12 bundle or encrypted PEM key (prefer the env var or a passphrase file)
-    #[arg(
-        long,
-        value_name = "STR",
-        env = "RUSTY_CONDUIT_SWITCH_MITM_CA_PASSPHRASE",
-        hide_env_values = true
-    )]
-    pub mitm_ca_passphrase: Option<String>,
-
-    /// File containing the CA passphrase (trailing newline is trimmed)
-    #[arg(
-        long,
-        value_name = "PATH",
-        env = "RUSTY_CONDUIT_SWITCH_MITM_CA_PASSPHRASE_FILE"
-    )]
-    pub mitm_ca_passphrase_file: Option<PathBuf>,
-
-    /// In-memory TTL for generated MITM leaf certs, e.g. 30m, 1h, 3600s [default: 1h]
-    #[arg(
-        long,
-        value_name = "DURATION",
-        env = "RUSTY_CONDUIT_SWITCH_MITM_CERT_TTL",
-        value_parser = humantime::parse_duration
-    )]
-    pub mitm_cert_ttl: Option<Duration>,
-
-    /// Maximum cached MITM leaf certificates; expired then oldest entries are evicted, 0 = unlimited [default: 10240]
-    #[arg(
-        long,
-        value_name = "N",
-        env = "RUSTY_CONDUIT_SWITCH_MITM_CERT_CACHE_MAX_ENTRIES"
-    )]
-    pub mitm_cert_cache_max_entries: Option<usize>,
+    #[command(flatten)]
+    pub mitm_log: SharedMitmLogFlags,
 
     /// Deprecated alias for --mitm-cert-cache-max-entries
     #[arg(
@@ -388,69 +285,6 @@ pub struct CliArgs {
         env = "RUSTY_CONDUIT_SWITCH_MITM_CERT_CACHE_MAX"
     )]
     pub mitm_cert_cache_max: Option<usize>,
-
-    /// Accept invalid/self-signed upstream TLS certificates under MITM for matching destinations
-    /// (IP, CIDR, FQDN, or *.domain); repeatable or comma-separated
-    #[arg(
-        long = "mitm-insecure-host",
-        value_name = "RULE",
-        value_delimiter = ',',
-        env = "RUSTY_CONDUIT_SWITCH_MITM_INSECURE_HOST"
-    )]
-    pub mitm_insecure_host: Vec<String>,
-
-    /// Exclude matching destinations (IP, CIDR, FQDN, or *.domain) from MITM interception: they
-    /// get an opaque CONNECT tunnel instead; repeatable or comma-separated
-    #[arg(
-        long = "mitm-bypass-host",
-        value_name = "RULE",
-        value_delimiter = ',',
-        env = "RUSTY_CONDUIT_SWITCH_MITM_BYPASS_HOST"
-    )]
-    pub mitm_bypass_host: Vec<String>,
-
-    /// UNSAFE blind trust: skip upstream TLS certificate verification for ALL MITM targets
-    #[arg(
-        long = "mitm-insecure",
-        env = "RUSTY_CONDUIT_SWITCH_MITM_INSECURE",
-        action = ArgAction::SetTrue,
-        value_parser = clap::builder::BoolishValueParser::new()
-    )]
-    pub mitm_insecure: bool,
-
-    /// Reject HTTP/HTTPS traffic over SOCKS4/4a/5 (works with or without MITM)
-    #[arg(
-        long,
-        env = "RUSTY_CONDUIT_SWITCH_SOCKS_BLOCK_WEB",
-        action = ArgAction::SetTrue,
-        value_parser = clap::builder::BoolishValueParser::new()
-    )]
-    pub socks_block_web: bool,
-
-    /// HTML template file for proxy-generated HTTP error pages (placeholders: {{status}},
-    /// {{reason}}, {{message}}, {{target}}) [default: built-in page]
-    #[arg(long, value_name = "PATH", env = "RUSTY_CONDUIT_SWITCH_ERROR_PAGE")]
-    pub error_page: Option<PathBuf>,
-
-    /// Log level: QUIET, FATAL, ERROR, INFO, DEBUG, VERBOSE (case-insensitive) [default: INFO]
-    #[arg(long, value_name = "LEVEL", env = "RUSTY_CONDUIT_SWITCH_LOG_LEVEL")]
-    pub log_level: Option<LogLevel>,
-
-    /// Access/SOCKS log format: text (logfmt) or json (NDJSON) [default: text]
-    #[arg(long, value_name = "FMT", env = "RUSTY_CONDUIT_SWITCH_LOG_FORMAT")]
-    pub log_format: Option<LogFormat>,
-
-    /// Optional file path for HTTP/HTTPS access logs
-    #[arg(
-        long,
-        value_name = "PATH",
-        env = "RUSTY_CONDUIT_SWITCH_HTTP_ACCESS_LOG"
-    )]
-    pub http_access_log: Option<PathBuf>,
-
-    /// Optional file path for SOCKS4/4a/5 connection logs
-    #[arg(long, value_name = "PATH", env = "RUSTY_CONDUIT_SWITCH_SOCKS_LOG")]
-    pub socks_log: Option<PathBuf>,
 }
 
 /// Parsed CLI/env input plus the provenance details that `clap` alone does not expose.
@@ -499,7 +333,7 @@ impl CliInput {
                 || (primary_src == Some(ValueSource::EnvVariable)
                     && legacy_src == ValueSource::CommandLine)
             {
-                args.tcp_keepalive = args.tcp_keepalive_idle;
+                args.connection.tcp_keepalive = args.tcp_keepalive_idle;
             }
         }
         if let Some(legacy_src) = matches.value_source("mitm_cert_cache_max") {
@@ -512,7 +346,7 @@ impl CliInput {
                 || (primary_src == Some(ValueSource::EnvVariable)
                     && legacy_src == ValueSource::CommandLine)
             {
-                args.mitm_cert_cache_max_entries = args.mitm_cert_cache_max;
+                args.mitm_log.mitm_cert_cache_max_entries = args.mitm_cert_cache_max;
             }
         }
         let explicit = |id: &str| {
@@ -525,7 +359,7 @@ impl CliInput {
             matches.value_source("socks_block_web"),
             Some(ValueSource::CommandLine | ValueSource::EnvVariable)
         );
-        let socks_block_web_value = args.socks_block_web;
+        let socks_block_web_value = args.mitm_log.socks_block_web;
         Ok(Self {
             passphrase_from_cli: matches.value_source("mitm_ca_passphrase")
                 == Some(ValueSource::CommandLine),
@@ -787,7 +621,7 @@ impl Config {
     /// Load the TOML file named by `--config` (if any) and merge it under the CLI/env input.
     /// Does not validate; call [`Config::validate`] afterwards.
     pub fn from_cli(cli: CliInput) -> Result<Self, ConfigError> {
-        let file = match &cli.args.config {
+        let file = match &cli.args.config_flag.config {
             Some(path) => Some(FileConfig::load(path)?),
             None => None,
         };
@@ -807,17 +641,19 @@ impl Config {
             message: e.message,
         };
         let mitm = merge_mitm(
-            MitmCliValues {
-                ca_cert: a.mitm_ca_cert,
-                ca_key: a.mitm_ca_key,
-                ca_p12: a.mitm_ca_p12,
-                ca_passphrase: a.mitm_ca_passphrase,
-                ca_passphrase_file: a.mitm_ca_passphrase_file,
-                cert_ttl: a.mitm_cert_ttl,
-                cert_cache_max_entries: a.mitm_cert_cache_max_entries,
-                insecure_hosts: a.mitm_insecure_host,
-                bypass_hosts: a.mitm_bypass_host,
-                insecure: a.mitm_insecure,
+            {
+                let mut mitm_cli_values = MitmCliValues::default();
+                mitm_cli_values.ca_cert = a.mitm_log.mitm_ca_cert;
+                mitm_cli_values.ca_key = a.mitm_log.mitm_ca_key;
+                mitm_cli_values.ca_p12 = a.mitm_log.mitm_ca_p12;
+                mitm_cli_values.ca_passphrase = a.mitm_log.mitm_ca_passphrase;
+                mitm_cli_values.ca_passphrase_file = a.mitm_log.mitm_ca_passphrase_file;
+                mitm_cli_values.cert_ttl = a.mitm_log.mitm_cert_ttl;
+                mitm_cli_values.cert_cache_max_entries = a.mitm_log.mitm_cert_cache_max_entries;
+                mitm_cli_values.insecure_hosts = a.mitm_log.mitm_insecure_host;
+                mitm_cli_values.bypass_hosts = a.mitm_log.mitm_bypass_host;
+                mitm_cli_values.insecure = a.mitm_log.mitm_insecure;
+                mitm_cli_values
             },
             Some(file.mitm),
         )
@@ -843,11 +679,13 @@ impl Config {
         let file_connect = file_duration("connect_timeout", file.connect_timeout.as_deref())?;
         let file_debounce = file_duration("watch_debounce", file.watch_debounce.as_deref())?;
         let logging = merge_logging(
-            LoggingCliValues {
-                level: a.log_level,
-                format: a.log_format,
-                http_access_log: a.http_access_log,
-                socks_log: a.socks_log,
+            {
+                let mut logging_cli_values = LoggingCliValues::default();
+                logging_cli_values.level = a.mitm_log.log_level;
+                logging_cli_values.format = a.mitm_log.log_format;
+                logging_cli_values.http_access_log = a.mitm_log.http_access_log;
+                logging_cli_values.socks_log = a.mitm_log.socks_log;
+                logging_cli_values
             },
             Some(file.logging),
         )
@@ -872,15 +710,15 @@ impl Config {
             Some(v) => file_filter_rules("block", Some(v))?,
             None => file_filter_rules("filter.block", file.filter.block)?,
         };
-        let allow = if a.allow.is_empty() {
+        let allow = if a.connection.allow.is_empty() {
             file_allow
         } else {
-            a.allow
+            a.connection.allow
         };
-        let block = if a.block.is_empty() {
+        let block = if a.connection.block.is_empty() {
             file_block
         } else {
-            a.block
+            a.connection.block
         };
         let mut deprecations = cli.deprecated;
         if used_keepalive_table {
@@ -898,32 +736,40 @@ impl Config {
         deprecations.extend(mitm.notices);
 
         Ok(Config {
-            config_path: a.config,
+            config_path: a.config_flag.config,
             watch_config,
             watch_debounce: a
                 .watch_debounce
                 .or(file_debounce)
                 .unwrap_or(d.watch_debounce),
-            bind: a.bind.or(file.bind).unwrap_or(d.bind),
-            http_port: a.http_port.or(file.http_port).unwrap_or(d.http_port),
-            socks_port: a.socks_port.or(file.socks_port).unwrap_or(d.socks_port),
+            bind: a.listen.bind.or(file.bind).unwrap_or(d.bind),
+            http_port: a.listen.http_port.or(file.http_port).unwrap_or(d.http_port),
+            socks_port: a
+                .listen
+                .socks_port
+                .or(file.socks_port)
+                .unwrap_or(d.socks_port),
             connect_timeout: a
                 .connect_timeout
                 .or(file_connect)
                 .unwrap_or(d.connect_timeout),
             max_connections: a
+                .connection
                 .max_connections
                 .or(file.max_connections)
                 .unwrap_or(d.max_connections),
             tcp_keepalive_idle: a
+                .connection
                 .tcp_keepalive
                 .or(file_idle)
                 .unwrap_or(d.tcp_keepalive_idle),
             tcp_keepalive_interval: a
+                .connection
                 .tcp_keepalive_interval
                 .or(file_interval)
                 .unwrap_or(d.tcp_keepalive_interval),
             tcp_keepalive_retries: a
+                .connection
                 .tcp_keepalive_retries
                 .or(file_retries)
                 .unwrap_or(d.tcp_keepalive_retries),
@@ -940,7 +786,7 @@ impl Config {
             mitm_bypass_hosts: mitm.bypass_hosts,
             mitm_insecure: mitm.insecure,
             socks_block_web,
-            error_page: a.error_page.or(file.error_page),
+            error_page: a.mitm_log.error_page.or(file.error_page),
             log_level: logging.level,
             log_format: logging.format,
             http_access_log: logging.http_access_log,
@@ -999,18 +845,20 @@ impl Config {
     /// merged configuration: declared profiles, the `[routing]` table, the global filter, MITM
     /// state, the active listener addresses (for self-loop detection), and upstream timeouts.
     pub fn routing_input(&self) -> RoutingInput {
-        RoutingInput {
-            profiles: self.profiles.clone(),
-            routing: self.routing.clone(),
-            filter: self.host_filter(),
-            mitm_enabled: self.mitm_enabled(),
-            listeners: self
+        {
+            let mut routing_input = RoutingInput::default();
+            routing_input.profiles = self.profiles.clone();
+            routing_input.routing = self.routing.clone();
+            routing_input.filter = self.host_filter();
+            routing_input.mitm_enabled = self.mitm_enabled();
+            routing_input.listeners = self
                 .active_ports()
                 .into_iter()
                 .map(|port| SocketAddr::new(self.bind, port))
-                .collect(),
-            keepalive: self.tcp_keepalive_settings(),
-            connect_timeout: self.connect_timeout,
+                .collect();
+            routing_input.keepalive = self.tcp_keepalive_settings();
+            routing_input.connect_timeout = self.connect_timeout;
+            routing_input
         }
     }
 
@@ -1084,18 +932,20 @@ impl Config {
     /// Invalid bypass rules are rejected by [`Config::validate`]; any left on an unvalidated
     /// config are skipped here.
     pub fn mitm_options(&self) -> MitmOptions {
-        MitmOptions {
-            ca: self.ca_source(),
-            passphrase: self.mitm_ca_passphrase.clone(),
-            passphrase_file: self.mitm_ca_passphrase_file.clone(),
-            cert_ttl: self.mitm_cert_ttl,
-            cert_cache_max: self.mitm_cert_cache_max,
-            upstream_tls: self.upstream_tls(),
-            bypass_hosts: self
+        {
+            let mut mitm_options = MitmOptions::default();
+            mitm_options.ca = self.ca_source();
+            mitm_options.passphrase = self.mitm_ca_passphrase.clone();
+            mitm_options.passphrase_file = self.mitm_ca_passphrase_file.clone();
+            mitm_options.cert_ttl = self.mitm_cert_ttl;
+            mitm_options.cert_cache_max = self.mitm_cert_cache_max;
+            mitm_options.upstream_tls = self.upstream_tls();
+            mitm_options.bypass_hosts = self
                 .mitm_bypass_hosts
                 .iter()
                 .filter_map(|rule| rule.parse::<FilterRule>().ok())
-                .collect(),
+                .collect();
+            mitm_options
         }
     }
 
@@ -1135,12 +985,14 @@ impl Config {
 
     /// Listener settings, independent of how this configuration was loaded.
     pub fn server_options(&self) -> ServerOptions {
-        ServerOptions {
-            bind: self.bind,
-            http_port: self.http_port,
-            socks_port: self.socks_port,
-            max_connections: self.max_connections,
-            keepalive: self.tcp_keepalive_settings(),
+        {
+            let mut server_options = ServerOptions::default();
+            server_options.bind = self.bind;
+            server_options.http_port = self.http_port;
+            server_options.socks_port = self.socks_port;
+            server_options.max_connections = self.max_connections;
+            server_options.keepalive = self.tcp_keepalive_settings();
+            server_options
         }
     }
 
@@ -1798,7 +1650,10 @@ socks_log = "/file/socks.log"
                 settings_only: false
             })
         );
-        assert_eq!(c.args.config, Some(PathBuf::from("/etc/rcs.toml")));
+        assert_eq!(
+            c.args.config_flag.config,
+            Some(PathBuf::from("/etc/rcs.toml"))
+        );
         // --config is global: may also precede the subcommand.
         let c = cli(&["--config", "/a.toml", "validate"]);
         assert_eq!(
@@ -1807,7 +1662,7 @@ socks_log = "/file/socks.log"
                 settings_only: false
             })
         );
-        assert_eq!(c.args.config, Some(PathBuf::from("/a.toml")));
+        assert_eq!(c.args.config_flag.config, Some(PathBuf::from("/a.toml")));
     }
 
     #[test]
@@ -1828,7 +1683,7 @@ socks_log = "/file/socks.log"
                 target: "db.internal:5432".into()
             })
         );
-        assert_eq!(c.args.config, Some(PathBuf::from("c.toml")));
+        assert_eq!(c.args.config_flag.config, Some(PathBuf::from("c.toml")));
         let c = cli(&["test-route", "https://example.com/a?b"]);
         assert_eq!(
             c.args.command,

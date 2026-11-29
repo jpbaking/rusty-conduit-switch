@@ -430,8 +430,11 @@ impl MitmProxy {
             .unwrap()
             .with_connect_timeout(Duration::from_secs(3))
             .shared();
-        let handlers = EngineHandlers::from_routing(routing, access.clone(), logger.clone())
-            .with_mitm(Arc::new(state.interceptor.clone()), cfg.socks_block_web);
+        let mut handlers = EngineHandlers::from_routing(routing, access.clone(), logger.clone())
+            .with_mitm(Arc::new(state.interceptor.clone()));
+        if cfg.socks_block_web {
+            handlers = handlers.with_socks_block_web();
+        }
         assert!(handlers.http_engine().mitm_enabled());
         let socks_guard = handlers.socks_engine().has_guard();
         let server = Server::bind(

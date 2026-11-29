@@ -52,7 +52,7 @@ pub const EXIT_FATAL: u8 = 1;
 /// merging succeeded, otherwise the CLI/env level, otherwise the default `INFO`), so the
 /// `FATAL` message can still honour `--log-level QUIET`.
 pub fn load_config(cli: CliInput) -> Result<(Config, Router), (ConfigError, LogLevel)> {
-    let fallback_level = cli.args.log_level.unwrap_or(LogLevel::Info);
+    let fallback_level = cli.args.mitm_log.log_level.unwrap_or(LogLevel::Info);
     let cfg = Config::from_cli(cli).map_err(|e| (e, fallback_level))?;
     let router = cfg.compile().map_err(|e| (e, cfg.log_level))?;
     Ok((cfg, router))
@@ -233,7 +233,7 @@ pub fn build_engines(
             logging::format_timestamp(m.ca_not_after),
             humantime::format_duration(cfg.mitm_cert_ttl)
         ));
-        engines = engines.with_mitm(Arc::new(m.interceptor.clone()), false);
+        engines = engines.with_mitm(Arc::new(m.interceptor.clone()));
     }
     if cfg.socks_block_web {
         logger.info("SOCKS web blocking enabled: HTTP/HTTPS over SOCKS is rejected");
@@ -277,7 +277,7 @@ fn load_subcommand_config(
     name: &'static str,
     cli: CliInput,
 ) -> Result<(Config, Router), ConfigError> {
-    if cli.args.config.is_none() {
+    if cli.args.config_flag.config.is_none() {
         return Err(ConfigError::MissingConfig(name));
     }
     load_config(cli).map_err(|(e, _)| e)
