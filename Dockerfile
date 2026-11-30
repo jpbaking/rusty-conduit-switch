@@ -3,12 +3,17 @@
 FROM rust:1-bookworm AS builder
 WORKDIR /src
 
-# Cache dependency compilation separately from source changes.
+# Cache dependency compilation separately from source changes. The cache mount keeps compiled
+# dependencies between local builds, so a Cargo.lock change (such as an engine bump) rebuilds
+# only what changed; copying them into the layer keeps CI's layer cache working, because CI
+# starts every build with an empty mount. `docker builder prune` clears the mount.
 COPY Cargo.toml Cargo.lock ./
-RUN mkdir -p src \
+RUN --mount=type=cache,id=rusty-conduit-switch-deps,target=/cache/target,sharing=locked \
+    mkdir -p src \
     && printf 'pub fn _stub() {}\n' > src/lib.rs \
     && printf 'fn main() {}\n' > src/main.rs \
-    && cargo build --release --locked \
+    && CARGO_TARGET_DIR=/cache/target cargo build --release --locked \
+    && cp -a /cache/target /src/target \
     && rm -rf src
 
 COPY src ./src
