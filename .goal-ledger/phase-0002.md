@@ -1,36 +1,45 @@
-# phase-0002 — Help-output and workspace consistency check
+# phase-0002 — Document the shared workflows in DOX.md
 
 - Status: done
-- Owner: planner
+- Owner: executor
 - Depends on: phase-0001
-- Goal: prove the adoption is invisible to users and the workspace is consistent.
-- Done when: `## Verify` exits 0 and the workspace check passed after all four consumers adopted `v0.8.0`.
-- Pattern to follow: none
+- Goal: Add the note that CI and release are shared and pinned to one engine SHA in all three CLIs to `DOX.md`, exactly as the planner pre-verified it.
+- Done when: `git diff --exit-code cd6d8d0f3b9835e140e86244fb88a256488c4ef8 -- DOX.md .github` exits 0.
+- Pattern to follow: none (the patch is the whole change)
 
 ## Context
-Planner checks after the executor's phase; they compare against outputs captured from `main` before any change (`/tmp/rce-v080-consumer-patches/help-before/`) and run the workspace's `scripts/check-workspace.py`, which requires every consumer to pin the same engine tag and the GUI docs to name it.
+- Apply only the `DOX.md` part of `/tmp/f12-patches/switch-f12.patch` (phase-0001 applied the workflow part). It adds one bullet (the last bullet of the section) starting `CI and release are shared:` just above `## User Preferences`.
+- `cd6d8d0f3b9835e140e86244fb88a256488c4ef8` is the planner's scratch commit; it is in this repository's object database (the scratch worktree shares it), so `git diff <that sha>` works here.
+- Project root: `/Users/j.baking/Workspace/rusty-conduit-series/rusty-conduit-switch`. Your shell may start in the parent folder `rusty-conduit-series`, which has its own completed ledger that you must ignore. Start EVERY shell command with `cd /Users/j.baking/Workspace/rusty-conduit-series/rusty-conduit-switch && `.
+- Never amend a commit. Append new lines at the END of each `## Log`.
 
 ## Scope
-- In: none (checks only)
-- Out: all files
+- In: `DOX.md`
+- Out: `.github/` (done in phase-0001), `src/`, `tests/`, `docs/`, and every other file
 
 ## Sub-tasks
-1. [done] Build and capture the help output: `cargo build --locked`, then into `/tmp/rce-v080-adopt-help/` write `rusty-conduit-switch--help.txt` (`env -i PATH=/usr/bin:/bin COLUMNS=100 target/debug/rusty-conduit-switch --help`), `rusty-conduit-switch-h.txt` (`-h`), and one `rusty-conduit-switch-<sub>--help.txt` per subcommand. — done when: the files exist.
-2. [done] Compare with the outputs saved from `main` before the engine change. — done when: `for f in /tmp/rce-v080-adopt-help/rusty-conduit-switch*; do cmp "$f" "/tmp/rce-v080-consumer-patches/help-before/$(basename "$f")" || exit 1; done` exits 0.
-3. [done] After all four consumer goals have finished phase-0001, run the workspace check from the workspace root. — done when: `python3 scripts/check-workspace.py` (in `/Users/j.baking/Workspace/rusty-conduit-series`) exits 0, or the reason it cannot pass yet is recorded here.
+1. [done] Run `git apply --include=DOX.md /tmp/f12-patches/switch-f12.patch` — done when: it exits 0 and `git status --porcelain` lists exactly ` M DOX.md` (plus `.goal-ledger/` files).
+2. [done] Run `git diff --exit-code cd6d8d0f3b9835e140e86244fb88a256488c4ef8 -- DOX.md .github` — done when: it exits 0 with no output.
 
 ## Verify
 ```sh
-for f in /tmp/rce-v080-adopt-help/rusty-conduit-switch*; do cmp "$f" "/tmp/rce-v080-consumer-patches/help-before/$(basename "$f")" || exit 1; done
+git diff --exit-code cd6d8d0f3b9835e140e86244fb88a256488c4ef8 -- DOX.md .github
+grep -c "CI and release are shared:" DOX.md | grep -qx 1
 ```
 
 ## Escalate when
-- Any help output differs → stop, set Status: needs-human — reason: the diff.
+- `git apply` fails or reports a conflict → stop, set Status: needs-human — reason: the exact `git apply` output. Do not edit the files by hand.
+- The diff against the scratch commit is not empty → stop, set Status: needs-human — reason: the diff output.
 
 ## Log
-- planner: sub-tasks 1-2 done; sub-task 3 waits until all four consumer goals finish phase-0001
-- planner: workspace check passed after all four consumers adopted v0.8.0; phase done
+- (append-only, one line per event)
+- 2026-11-30: applied switch-f12.patch (DOX.md part only) to DOX.md; git apply exited 0; git status --porcelain lists M DOX.md and M .goal-ledger/phase-0002.md.
+- 2026-11-30: ran git diff --exit-code cd6d8d0f3b9835e140e86244fb88a256488c4ef8 -- DOX.md .github; exited 0 with no output.
+- 2026-11-30: ## Verify all passed: git diff vs scratch commit cd6d8d0f exit 0; grep -c "CI and release are shared:" DOX.md | grep -qx 1 exit 0.
 
 ## Evidence
-- cargo build --locked; --help, -h, validate/test-route/import-airswitch --help captured to /tmp/rce-v080-adopt-help/ → cmp with help-before: identical (5 files)
-- python3 scripts/check-workspace.py (workspace root) → OK engine pin v0.8.0 (4 consumers, 5 doc lines); OK site diagrams; OK markdown links
+- (append-only: command → observed result)
+- git apply --include=DOX.md /tmp/f12-patches/switch-f12.patch → exit 0; git status --porcelain → " M .goal-ledger/phase-0002.md\n M DOX.md".
+- git diff --exit-code cd6d8d0f3b9835e140e86244fb88a256488c4ef8 -- DOX.md .github → exit 0, no output.
+- ## Verify: git diff --exit-code cd6d8d0f3b9835e140e86244fb88a256488c4ef8 -- DOX.md .github → exit 0, no output.
+- ## Verify: grep -c "CI and release are shared:" DOX.md | grep -qx 1 → exit 0, no output.

@@ -1,52 +1,56 @@
-# phase-0001 — Adopt engine v0.8.0
+# phase-0001 — Call the engine's shared CI and release workflows
 
 - Status: done
 - Owner: executor
 - Depends on: none
-- Goal: build on rusty-conduit-engine `v0.8.0` by applying the already-verified port, pinning the tag, refreshing `Cargo.lock`, and updating the docs that name the engine tag.
-- Done when: every sub-task check passes and `## Verify` exits 0.
-- Pattern to follow: `/tmp/rce-v080-consumer-patches/rusty-conduit-switch.patch` (the exact port; apply it, do not rewrite it).
+- Goal: Replace `.github/workflows/ci.yml` and `.github/workflows/release.yml` with thin callers of `cli-ci.yml` and `cli-release.yml` in `rusty-conduit-engine` at commit `171df61482fae07c44cd83da7b77e85bc69aaa8b`, exactly as the planner pre-verified them.
+- Done when: `git diff --exit-code cd6d8d0f3b9835e140e86244fb88a256488c4ef8 -- .github/workflows/ci.yml .github/workflows/release.yml` exits 0.
+- Pattern to follow: none (the patch is the whole change)
 
 ## Context
-The engine planner ported this repository in a scratch worktree against the `v0.8.0` engine and saved the diff as `/tmp/rce-v080-consumer-patches/rusty-conduit-switch.patch`; with it this repository's gate passed (engine goal 20261129-engine-v0-8-0, phase-0006). `v0.8.0` is tagged and pushed on GitHub, so `cargo update` can fetch it. Do not change any code beyond the patch: if something does not compile or a test fails, escalate.
+- Roadmap follow-up F-12: the three CLIs had byte-identical CI and release workflows (differing only in the binary name), now hosted once in the engine. The release caller passes `binary: rusty-conduit-switch` and grants `contents: write` and `packages: write`.
+- The planner wrote and linted both files in a scratch worktree and saved them, with the `DOX.md` note for phase-0002, as `/tmp/f12-patches/switch-f12.patch`. Apply only the two workflow paths with `--include`; do not write workflow YAML by hand.
+- The engine commit is not pushed yet, so GitHub cannot run these callers until the user pushes the engine. That is expected and not your concern.
+- `cd6d8d0f3b9835e140e86244fb88a256488c4ef8` is the planner's scratch commit; it is in this repository's object database (the scratch worktree shares it), so `git diff <that sha>` works here.
+- Project root: `/Users/j.baking/Workspace/rusty-conduit-series/rusty-conduit-switch`. Your shell may start in the parent folder `rusty-conduit-series`, which has its own completed ledger that you must ignore. Start EVERY shell command with `cd /Users/j.baking/Workspace/rusty-conduit-series/rusty-conduit-switch && `.
+- Never amend a commit. Append new lines at the END of each `## Log`.
 
 ## Scope
-- In: the files the patch touches, `Cargo.toml` (the engine `tag` values only), `Cargo.lock`, `DOX.md`
-- Out: every other file; never edit tests to make them pass; never run `cargo fmt` in rusty-conduit-gui
+- In: `.github/workflows/ci.yml`, `.github/workflows/release.yml`
+- Out: `DOX.md` (phase-0002), `src/`, `tests/`, `docs/`, `Dockerfile`, `Cargo.toml`, `Cargo.lock`, and every other file
 
 ## Sub-tasks
-1. [done] Apply the port: `git apply /tmp/rce-v080-consumer-patches/rusty-conduit-switch.patch`. — done when: the command exits 0 and `git status --short` lists the patch's files as modified.
-2. [done] In `Cargo.toml`, change every `tag = "v0.7.0"` on a `rusty-conduit-engine` line to `tag = "v0.8.0"` (1 line). — done when: `grep -c 'tag = "v0.8.0"' Cargo.toml` prints 1 and `grep -c 'v0.7.0' Cargo.toml` prints 0.
-3. [done] Refresh the lock: `cargo update -p rusty-conduit-engine`. — done when: `grep -A2 'name = "rusty-conduit-engine"' Cargo.lock | grep -q 'version = "0.8.0"'` exits 0 and `git diff Cargo.lock` changes only the `rusty-conduit-engine` package entry (escalate if any other package changes).
-4. [done] In `DOX.md`, replace the exact text «(tag `v0.7.0`,» with «(tag `v0.8.0`,» (the old text occurs exactly once; copy the new text between the «» marks exactly). — done when: `grep -cF 'v0.8.0' DOX.md` prints at least 1 and the old text no longer occurs.
-5. [done] In `DOX.md`, replace the exact text «clap CLI with env fallbacks, TOML» with «clap CLI with env fallbacks (the family-wide flags come from the engine's `shared_cli_flags!`, flattened into `CliArgs`), TOML» (the old text occurs exactly once; copy the new text between the «» marks exactly). — done when: `grep -cF 'shared_cli_flags!' DOX.md` prints at least 1 and the old text no longer occurs.
-6. [done] Run every command in `## Verify`. — done when: all exit 0.
+1. [done] Run `git apply --include=.github/workflows/ci.yml --include=.github/workflows/release.yml /tmp/f12-patches/switch-f12.patch` — done when: it exits 0 and `git status --porcelain -- .github` lists exactly ` M .github/workflows/ci.yml` and ` M .github/workflows/release.yml`.
+2. [done] Run `git diff --exit-code cd6d8d0f3b9835e140e86244fb88a256488c4ef8 -- .github/workflows/ci.yml .github/workflows/release.yml` — done when: it exits 0 with no output.
+3. [done] Run `grep -c "rusty-conduit-engine/.github/workflows/cli-.*.yml@171df61482fae07c44cd83da7b77e85bc69aaa8b" .github/workflows/ci.yml .github/workflows/release.yml` — done when: it prints `.github/workflows/ci.yml:1` and `.github/workflows/release.yml:1`.
+4. [done] Run the actionlint command from `## Verify` — done when: it exits 0 with no output.
 
 ## Verify
 ```sh
-cargo fmt --check
-cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked
-python3 scripts/check-pure-rust-crypto.py
-! git grep -n 'tag = "v0.7.0"' -- ':!.goal-ledger'
-test "$(grep -c 'tag = "v0.8.0"' Cargo.toml)" -eq 1
+docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:1.7.7 .github/workflows/*.yml
+git diff --exit-code cd6d8d0f3b9835e140e86244fb88a256488c4ef8 -- .github/workflows/ci.yml .github/workflows/release.yml
+git diff --quiet HEAD -- DOX.md
 ```
 
 ## Escalate when
-- `git apply` fails, or the build or a test fails after applying the patch → stop, set Status: needs-human — reason: the command and its full error output.
-- `cargo update -p rusty-conduit-engine` changes packages other than the engine → stop, set Status: needs-human — reason: the `git diff Cargo.lock` summary.
-- A doc text to replace is not found exactly once → stop, set Status: needs-human — reason: the file and text.
+- `git apply` fails or reports a conflict → stop, set Status: needs-human — reason: the exact `git apply` output. Do not edit the files by hand.
+- actionlint reports anything → stop, set Status: needs-human — reason: the full actionlint output. Do not edit the YAML.
+- The diff against the scratch commit is not empty → stop, set Status: needs-human — reason: the diff output.
 
 ## Log
-- sub-task 1 done: applied /tmp/rce-v080-consumer-patches/rusty-conduit-switch.patch (git apply exit 0); git status --short lists src/config.rs, src/import.rs, src/lib.rs, tests/mitm_proxy.rs, tests/upstream_proxies.rs as modified
-- sub-task 2 done: Cargo.toml rusty-conduit-engine tag v0.7.0 -> v0.8.0 (line 18); grep -c 'tag = "v0.8.0"' = 1, grep -c 'v0.7.0' = 0
-- sub-task 3 BLOCKED: cargo update -p rusty-conduit-engine removed v0.7.0 (#e7a3ad18) / added v0.8.0 (#702643df), exit 0; git diff Cargo.lock changed the engine entry AND winapi-util v0.1.11's windows-sys pin 0.61.2 -> 0.48.0 (a package other than the engine). Per sub-task 3 done-when and Escalate when, stopping and escalating. Partial work kept (Cargo.lock NOT reverted).
-- planner answer 2026-11-29: the escalation was correct. `cargo update -p rusty-conduit-engine` also re-pointed winapi-util's windows-sys edge from 0.61.2 to 0.48.0; both versions were already in the lock, so no package was added or removed. Planner restored the original edge (0.61.2), confirmed every --locked command accepts the lock, applied sub-tasks 4-5 (DOX edits), re-ran Verify, and closed the phase
+- (append-only, one line per event)
+- 2026-11-30: applied switch-f12.patch to .github/workflows/ci.yml and .github/workflows/release.yml; git apply exited 0; git status --porcelain -- .github lists exactly M .github/workflows/ci.yml and M .github/workflows/release.yml.
+- 2026-11-30: ran git diff --exit-code cd6d8d0f3b9835e140e86244fb88a256488c4ef8 -- .github/workflows/ci.yml .github/workflows/release.yml; exited 0 with no output.
+- 2026-11-30: ran grep -c "rusty-conduit-engine/.github/workflows/cli-.*.yml@171df61482fae07c44cd83da7b77e85bc69aaa8b" .github/workflows/ci.yml .github/workflows/release.yml; printed ".github/workflows/ci.yml:1" and ".github/workflows/release.yml:1".
+- 2026-11-30: ran docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:1.7.7 .github/workflows/*.yml; exited 0 with no output.
+- 2026-11-30: ## Verify all passed: actionlint exit 0; diff vs scratch commit cd6d8d0f exit 0; DOX.md unchanged vs HEAD.
 
 ## Evidence
-- `git apply /tmp/rce-v080-consumer-patches/rusty-conduit-switch.patch` → exit 0; `git status --short` → M src/config.rs, M src/import.rs, M src/lib.rs, M tests/mitm_proxy.rs, M tests/upstream_proxies.rs
-- `grep -c 'tag = "v0.8.0"' Cargo.toml` → 1 ; `grep -c 'v0.7.0' Cargo.toml` → 0 (Cargo.toml:18)
-- `cargo update -p rusty-conduit-engine` → Removing v0.7.0 / Adding v0.8.0, exit 0
-- `grep -A2 'name = "rusty-conduit-engine"' Cargo.lock | grep -q 'version = "0.8.0"'` → VERSION_OK
-- `git diff Cargo.lock` (full: 3 insertions/3 deletions) → (a) `[[package]] name = "rusty-conduit-engine"` version 0.7.0->0.8.0 + source tag v0.7.0->v0.8.0; (b) `[[package]] name = "winapi-util"` dependencies `"windows-sys 0.61.2"`->`"windows-sys 0.48.0"`. Baseline HEAD:Cargo.lock had winapi-util -> windows-sys 0.61.2; current has 0.48.0. Engine v0.8.0 has no windows-sys dep.
-- planner: Cargo.lock diff vs 788f36b = engine entry only; cargo fmt --check; cargo clippy --all-targets --locked -- -D warnings → clean; cargo test --locked → 141 passed, 0 failed; PURE_RUST_CRYPTO_OK; ! git grep 'tag = "v0.7.0"' -- ':!.goal-ledger' → no match; 1 v0.8.0 pin; source = saved patch exactly (git apply -R --check)
+- (append-only: command → observed result)
+- git apply --include=.github/workflows/ci.yml --include=.github/workflows/release.yml /tmp/f12-patches/switch-f12.patch → exit 0; git status --porcelain -- .github → " M .github/workflows/ci.yml\n M .github/workflows/release.yml".
+- git diff --exit-code cd6d8d0f3b9835e140e86244fb88a256488c4ef8 -- .github/workflows/ci.yml .github/workflows/release.yml → exit 0, no output.
+- grep -c "rusty-conduit-engine/.github/workflows/cli-.*.yml@171df61482fae07c44cd83da7b77e85bc69aaa8b" .github/workflows/ci.yml .github/workflows/release.yml → ".github/workflows/ci.yml:1\n.github/workflows/release.yml:1", exit 0.
+- docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:1.7.7 .github/workflows/*.yml → exit 0, no output.
+- ## Verify: docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:1.7.7 .github/workflows/*.yml → exit 0, no output.
+- ## Verify: git diff --exit-code cd6d8d0f3b9835e140e86244fb88a256488c4ef8 -- .github/workflows/ci.yml .github/workflows/release.yml → exit 0, no output.
+- ## Verify: git diff --quiet HEAD -- DOX.md → exit 0, no output.
